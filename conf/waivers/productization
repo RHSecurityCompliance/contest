@@ -17,9 +17,6 @@
 # https://github.com/ComplianceAsCode/content/issues/15134
 /scanning/disa-alignment/oscap/rsyslog_remote_access_monitoring
     rhel == 10
-# https://github.com/ComplianceAsCode/content/issues/15135
-/scanning/disa-alignment/[^/]+/audit_rules_dac_modification_.*
-    rhel == 10
 # https://github.com/ComplianceAsCode/content/issues/15136
 /scanning/disa-alignment/[^/]+/audit_rules_execution_.*
 /scanning/disa-alignment/[^/]+/audit_rules_login_events_faillock
