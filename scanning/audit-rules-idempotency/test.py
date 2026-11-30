@@ -15,6 +15,7 @@ AUDIT_GROUP = "xccdf_org.ssgproject.content_group_auditd_configure_rules"
 BASH_FIX = "urn:xccdf:fix:script:sh"
 AUDIT_DIR = Path("/etc/audit")
 
+
 def prepare_datastream(datastream):
     tree = ET.parse(datastream)
     group = tree.find(f".//{XCCDF}Group[@id='{AUDIT_GROUP}']")
@@ -172,7 +173,6 @@ def test_rule(tree, rule, workdir):
             raise RuntimeError("Remediation attempted to load audit rules; see execution logs")
 
     if snapshots[0] == initial and all(current == initial for current in snapshots[1:]):
-        name = rule.get("id").removeprefix(RULE_PREFIX)
         return [(
             "skip",
             "coverage",
