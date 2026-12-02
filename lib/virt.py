@@ -83,10 +83,12 @@ Example using plain one-time-use guest:
 
 Example using a temporary worker guest:
 
+    import atexit
     from lib import virt
 
     virt.Host.setup()
     worker = virt.Guest(name="contest-worker")
+    atexit.register(worker.wipe)
     worker.import_cloud_image()
 
     with worker.booted():
@@ -96,6 +98,7 @@ Example using a temporary worker guest:
 
     # free up disk space before using other guests
     worker.wipe()
+    atexit.unregister(worker.wipe)
 """
 
 import contextlib
@@ -669,34 +672,38 @@ class Guest:
         self.generate_ssh_keypair()
 
         disk_path = Path(f"{GUEST_IMG_DIR}/{self.name}.qcow2")
-        shutil.copyfile(_cached_cloud_image(), disk_path)
-        util.subprocess_run(
-            ["qemu-img", "resize", "-q", disk_path, disk_size],
-            check=True, stderr=subprocess.PIPE,
-        )
-
-        # set up root ssh access via a custom user-data file, as virt-install
-        # on RHEL-8 doesn't support --cloud-init root-ssh-key=
-        user_data = {
-            "users": [
-                "default",
-                {"name": "root", "ssh_authorized_keys": [self.ssh_pubkey]},
-            ],
-        }
-        # trust the same additional CA certificates as the host, so that
-        # the guest can access the same internal services (ie. repositories
-        # redirecting to HTTPS servers with company-internal certificates)
-        if ca_certs := list(_host_ca_anchors()):
-            user_data["ca_certs"] = {"trusted": ca_certs}
-
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml") as f:
-            f.write("#cloud-config\n" + yaml.safe_dump(user_data, sort_keys=False))
-            f.flush()
-            self.import_image(
-                disk_path, "qcow2",
-                virt_install_args=["--cloud-init", f"user-data={f.name}"],
-                **kwargs,
+        try:
+            shutil.copyfile(_cached_cloud_image(), disk_path)
+            util.subprocess_run(
+                ["qemu-img", "resize", "-q", disk_path, disk_size],
+                check=True, stderr=subprocess.PIPE,
             )
+
+            # set up root ssh access via a custom user-data file, as virt-install
+            # on RHEL-8 doesn't support --cloud-init root-ssh-key=
+            user_data = {
+                "users": [
+                    "default",
+                    {"name": "root", "ssh_authorized_keys": [self.ssh_pubkey]},
+                ],
+            }
+            # trust the same additional CA certificates as the host, so that
+            # the guest can access the same internal services (ie. repositories
+            # redirecting to HTTPS servers with company-internal certificates)
+            if ca_certs := list(_host_ca_anchors()):
+                user_data["ca_certs"] = {"trusted": ca_certs}
+
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml") as f:
+                f.write("#cloud-config\n" + yaml.safe_dump(user_data, sort_keys=False))
+                f.flush()
+                self.import_image(
+                    disk_path, "qcow2",
+                    virt_install_args=["--cloud-init", f"user-data={f.name}"],
+                    **kwargs,
+                )
+        except Exception:
+            disk_path.unlink(missing_ok=True)
+            raise
 
     def wait_for_cloud_init(self):
         """
@@ -705,8 +712,10 @@ class Guest:
         cloud-image guest.
         """
         # 2 means cloud-init finished with recoverable errors
-        proc = self.ssh("cloud-init", "status", "--wait")
-        if proc.returncode not in [0, 2]:
+        proc = self.ssh("cloud-init", "status", "--wait", "--long")
+        if proc.returncode == 2:
+            util.log("cloud-init finished with recoverable errors (see status above)")
+        elif proc.returncode != 0:
             raise RuntimeError(f"cloud-init failed with {proc.returncode}")
 
     def start(self):
@@ -854,9 +863,9 @@ class Guest:
         This is useful for setup-style use cases where the test wants to modify
         the guest before taking a snapshot.
         """
-        self.start()
-        wait_for_ssh(self.ipaddr, self.port)
         try:
+            self.start()
+            wait_for_ssh(self.ipaddr, self.port)
             yield self
         finally:
             if safe_shutdown:
