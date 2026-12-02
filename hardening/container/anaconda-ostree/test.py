@@ -1,3 +1,4 @@
+import atexit
 import os
 import shutil
 from pathlib import Path
@@ -85,6 +86,8 @@ with podman.Registry(host_addr=virt.NETWORK_HOST, guest_addr=virt.NETWORK_GUEST)
     # podman build (and oscap-im remediation) runs in a clean OS environment
     # instead of nested when Contest itself runs in a container
     builder = virt.Guest(name="contest-builder")
+    if os.environ.get("CONTEST_LEAVE_GUEST_RUNNING") != "1":
+        atexit.register(builder.wipe)
     builder.import_cloud_image(vcpus=min(4, os.cpu_count() or 1))
 
     with builder.booted():
@@ -115,6 +118,7 @@ with podman.Registry(host_addr=virt.NETWORK_HOST, guest_addr=virt.NETWORK_GUEST)
 
     # free up disk space before installing the hardened guest
     builder.wipe()
+    atexit.unregister(builder.wipe)
 
     ks.append(f"ostreecontainer --url {guest_image_url}")
     # Anaconda doesn't expose ostree --insecure-skip-tls-verification,

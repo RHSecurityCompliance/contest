@@ -1,3 +1,4 @@
+import atexit
 import os
 import shutil
 from pathlib import Path
@@ -86,9 +87,12 @@ with podman.Registry(host_addr=virt.NETWORK_HOST, guest_addr=virt.NETWORK_GUEST)
     # so that bootc-image-builder can run with --privileged (init-namespace root)
     # and podman build doesn't have to run nested when Contest runs in a container
     builder = virt.Guest(name="contest-builder")
+    if os.environ.get("CONTEST_LEAVE_GUEST_RUNNING") != "1":
+        atexit.register(builder.wipe)
     builder.import_cloud_image(vcpus=min(4, os.cpu_count() or 1))
 
     qcow2_path = Path(virt.GUEST_IMG_DIR) / f"{guest.name}.qcow2"
+    atexit.register(qcow2_path.unlink, missing_ok=True)
     with builder.booted():
         builder.wait_for_cloud_init()
         builder.ssh("dnf", "-y", "install", "podman", check=True)
@@ -131,9 +135,6 @@ with podman.Registry(host_addr=virt.NETWORK_HOST, guest_addr=virt.NETWORK_GUEST)
             check=True,
         )
 
-        # path inside the output dir seems to be hardcoded in bootc-image-builder
-        builder.copy_from("/root/output/qcow2/disk.qcow2", qcow2_path)
-
         # push the new image directly to the host's local registry
         builder.ssh(
             "podman", "image", "push", "--tls-verify=false",
@@ -141,10 +142,15 @@ with podman.Registry(host_addr=virt.NETWORK_HOST, guest_addr=virt.NETWORK_GUEST)
             check=True,
         )
 
+        # path inside the output dir seems to be hardcoded in bootc-image-builder
+        builder.copy_from("/root/output/qcow2/disk.qcow2", qcow2_path)
+
     # free up disk space before using the hardened guest
     builder.wipe()
+    atexit.unregister(builder.wipe)
 
     guest.import_image(qcow2_path, "qcow2")
+    atexit.unregister(qcow2_path.unlink)
 
     # boot up and scan the VM
     with guest.booted():
