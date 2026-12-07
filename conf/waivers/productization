@@ -162,5 +162,8 @@
 # https://github.com/ComplianceAsCode/content/issues/15054
 /scanning/disa-alignment/[^/]+/audit_rules_login_events_lastlog
     rhel == 9
+# https://github.com/ComplianceAsCode/content/issues/15451
+/hardening/kickstart/with-gui/stig_gui
+    rhel >= 10.2
 
 # vim: syntax=python
