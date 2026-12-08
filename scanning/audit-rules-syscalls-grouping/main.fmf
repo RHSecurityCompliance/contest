@@ -9,11 +9,24 @@ description: |
 test: $CONTEST_PYTHON -m lib.runtest ./test.py
 environment+:
     PYTHONPATH: ../..
-duration: 15m
-recommend+:
-  - audit
-  - audit-rules
+duration: 30m
+require+:
+  # virt library dependencies
+  - libvirt-daemon
+  - libvirt-daemon-driver-qemu
+  - libvirt-daemon-driver-storage-core
+  - qemu-kvm
+  - libvirt-client
+  - virt-install
+  - nmap-ncat
+  - rpm-build
+  - createrepo
+extra-hardware: |
+    keyvalue = HVM=1
+    hostrequire = memory>=6000
+tag+:
+  - snapshottable
 adjust+:
   - when: arch != x86_64
     enabled: false
-    because: sufficient to test only on x86_64
+    because: we want to run virtualization on x86_64 only

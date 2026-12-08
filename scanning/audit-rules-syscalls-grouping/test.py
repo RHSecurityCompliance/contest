@@ -1,7 +1,10 @@
+import atexit
 import re
 import subprocess
+from pathlib import Path
 
-from lib import results, util, versions
+from conf import partitions
+from lib import metadata, results, util, versions, virt
 
 syscalls_groups = [
     ["setxattr", "lsetxattr", "fsetxattr", "removexattr", "lremovexattr", "fremovexattr"],
@@ -50,19 +53,18 @@ def unselect_all_rules_except_audit(orig_ds, new_ds):
             new_ds_f.write(line)
 
 
-def verify_syscalls_grouped_in_audit_rules(audit_syscalls, audit_rules_file):
+def verify_syscalls_grouped_in_audit_rules(audit_syscalls, audit_rules_lines):
     util.log(f"Searching for audit syscalls group: {syscalls_pretty_print(audit_syscalls)}")
     util.log("Matching audit rules:")
     # create regex patterns for each syscall - match word boundaries to avoid partial matches
-    syscall_patterns = [fr"\b{syscall}\b" for syscall in audit_syscalls]
+    syscall_patterns = [re.compile(fr"\b{syscall}\b") for syscall in audit_syscalls]
 
     match_found = False
-    with open(audit_rules_file) as f:
-        for line in f:
-            # check if all syscalls from the group are present in the line
-            if all(re.search(pattern, line) for pattern in syscall_patterns):
-                match_found = True
-                util.log(line.strip())
+    for line in audit_rules_lines:
+        # check if all syscalls from the group are present in the line
+        if all(pattern.search(line) for pattern in syscall_patterns):
+            match_found = True
+            util.log(line.strip())
 
     if not match_found:
         util.log("No matching audit rules found!")
@@ -72,30 +74,43 @@ def verify_syscalls_grouped_in_audit_rules(audit_syscalls, audit_rules_file):
 
 unselect_all_rules_except_audit(util.get_datastream(), "remediation-ds.xml")
 
-util.backup("/etc/audit")
-try:
+virt.Host.setup()
+
+guest_tag = virt.calculate_guest_tag(metadata.tags())
+g = virt.Guest(guest_tag)
+
+if not g.is_installed():
+    ks = virt.Kickstart(partitions=partitions.partitions)
+    g.install(kickstart=ks)
+
+g.prepare_for_snapshot()
+atexit.register(g.cleanup_snapshot)
+
+with g.snapshotted():
+    audit_pkgs = ["audit", "audit-rules"] if versions.rhel >= 10 else ["audit"]
+    g.ssh("dnf", "-y", "install", *audit_pkgs, check=True)
+
+    g.copy_to("remediation-ds.xml")
     cmd = [
         "oscap", "xccdf", "eval", "--progress", "--remediate", "--report", "report.html",
         "--results-arf", "remediation-arf.xml", "remediation-ds.xml",
     ]
-    proc = util.subprocess_run(cmd, stderr=subprocess.PIPE)
-    if proc.returncode not in [0,2]:
-        raise RuntimeError("oscap failed unexpectedly")
+    proc = g.ssh(*cmd)
+    if proc.returncode not in [0, 2]:
+        raise RuntimeError(f"oscap failed unexpectedly with {proc.returncode}")
+    g.copy_from("remediation-arf.xml")
+    g.copy_from("report.html")
     results.add_log("remediation-arf.xml", "report.html")
 
-    util.subprocess_run(["augenrules", "--load"], check=True, stderr=subprocess.PIPE)
+    g.ssh("augenrules", "--load", check=True)
 
-    with open("audit_rules.txt", "w") as f:
-        util.subprocess_run(
-            ["auditctl", "-l"], stdout=f, text=True, check=True, stderr=subprocess.PIPE,
-        )
+    proc = g.ssh("auditctl", "-l", stdout=subprocess.PIPE, text=True, check=True)
+    Path("audit_rules.txt").write_text(proc.stdout)
     results.add_log("audit_rules.txt")
-finally:
-    util.restore("/etc/audit")
-    util.subprocess_run(["augenrules", "--load"], check=True, stderr=subprocess.PIPE)
+    audit_rules_lines = proc.stdout.splitlines()
 
 for group in syscalls_groups:
-    if verify_syscalls_grouped_in_audit_rules(group, "audit_rules.txt"):
+    if verify_syscalls_grouped_in_audit_rules(group, audit_rules_lines):
         results.report("pass", syscalls_pretty_print(group))
     else:
         results.report("fail", syscalls_pretty_print(group))

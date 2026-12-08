@@ -130,8 +130,7 @@ environment:
     /scanning:
         discover+:
             test:
-              # others are too time-consuming or fail due to external factors
-              - /scanning/audit-rules-syscalls-grouping
+              # others require virt, are too time-consuming or fail due to external factors
               - /scanning/container-rules-applicability
     /ansible-check-mode:
         /anssi_bp28_high:
