@@ -137,6 +137,12 @@
 /per-rule/oscap/.+/grub2.+_bootc_kargs\.fail
     rhel < 9.6 and status == "error" and note == "test script failed with 1"
 
+# https://github.com/ComplianceAsCode/content/pull/15315
+# CentOS Stream 10 lacks the Red Hat release key file imported by this scenario.
+# Its setup fails before the runner can report the rule as not applicable.
+/per-rule/(oscap|ansible)/[^/]+/ensure_redhat_gpgkey_installed/key_installed\.pass
+    rhel.is_centos() and rhel == 10 and status == "error" and note == "test script failed with 1"
+
 # Service rngd sometimes fails to start because of time out
 # see https://issues.redhat.com/browse/RHEL-19983
 /hardening/host-os/.+/service_rngd_enabled
