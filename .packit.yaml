@@ -10,7 +10,7 @@ jobs:
     # CaC/content, instead of the other way around
     TEST_CONTEST_INSTEAD: "1"
   fmf_url: https://github.com/RHSecurityCompliance/contest-atex-testingfarm.git
-  fmf_ref: main
+  fmf_ref: update_test_excludes
   tf_extra_params:
     # increase default, per README.md of the above repo
     # - this includes time spent waiting in queued
