@@ -2,6 +2,7 @@ import atexit
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from conf import partitions, remediation
@@ -9,9 +10,14 @@ from lib import ansible, metadata, oscap, results, util, versions, virt
 
 # Replicate the downstream (RPM) build of the RHEL hardening Ansible collection.
 # See https://gitlab.com/redhat/centos-stream/rpms/scap-security-guide/-/merge_requests/90
+# Products built into the collection, as '%collection_rhel_products' in the
+# downstream spec.
 COLLECTION_PRODUCTS = ["rhel8", "rhel9", "rhel10"]
 COLLECTION_NAMESPACE = "redhat"
 COLLECTION_NAME = "rhel_hardening_roles"
+# Version of community.general whose modules get bundled into the collection,
+# as '%community_general_version' (Source1) in the downstream spec. Keep in
+# sync with the spec, so the test exercises what downstream actually ships.
 COMMUNITY_GENERAL_VERSION = "11.2.1"
 
 DOWNSTREAM_CMAKE_OPTS = {
@@ -36,29 +42,6 @@ DOWNSTREAM_CMAKE_OPTS = {
 }
 
 
-def ensure_python_deps():
-    """
-    Make sure the interpreter running this test can run the content utils.
-
-    They import 'ssg' (made available via PYTHONPATH) and need jinja2 and a
-    PyYAML new enough to support 'sort_keys'. The latter is not always
-    installed for the Python running the test, e.g. on RHEL-8 where the
-    content build uses the old system Python.
-    """
-    probe = "import jinja2, yaml; yaml.safe_dump({}, sort_keys=False)"
-    if util.subprocess_run([sys.executable, "-c", probe]).returncode == 0:
-        return
-
-    # Install via CONTEST_PYTHON (sys.executable), not bare pip3 - on RHEL-8/9
-    # pip3 targets the older system Python.
-    if util.subprocess_run([sys.executable, "-m", "pip", "--version"]).returncode != 0:
-        util.subprocess_run([sys.executable, "-m", "ensurepip", "--upgrade"], check=True)
-    util.subprocess_run(
-        [sys.executable, "-m", "pip", "install", "jinja2", "pyyaml>=5.1"],
-        check=True,
-    )
-
-
 def build_collection(content_dir):
     """
     Build the collection the same way the downstream RPM does, and return the
@@ -75,7 +58,8 @@ def build_collection(content_dir):
         f"generate-ssg-{product}-ds.xml",
     ]
     # prepare the build (cmake) without running the full default 'make', then
-    # build only the targets the downstream collection build needs
+    # build only the targets the downstream collection build needs - the
+    # per-product targets are independent, so build them in parallel
     util.build_content(content_dir, DOWNSTREAM_CMAKE_OPTS, make=False)
     cpus = os.cpu_count() or 1
     util.subprocess_run(
@@ -83,40 +67,54 @@ def build_collection(content_dir):
         cwd=build_dir, check=True, stderr=subprocess.PIPE,
     )
 
-    # paths must be absolute because the content scripts run with cwd=content_dir
-    roles_workdir = Path.cwd() / "ansible-roles"
-    role_args = []
-    env = os.environ | {
-        "PYTHONPATH": os.pathsep.join(
-            filter(None, [str(content_dir), os.environ.get("PYTHONPATH")]),
-        ),
-    }
-    ensure_python_deps()
-    for p in COLLECTION_PRODUCTS:
-        product_roles = roles_workdir / p
+    # The content 'utils/' scripts import 'ssg' (from the content sources,
+    # via PYTHONPATH below) and need jinja2 and a PyYAML new enough for
+    # 'sort_keys'. Run them in an isolated venv, like the ansible-lint test
+    # does, so the pip-installed packages cannot interfere with the system
+    # python and other tests. pip is available for CONTEST_PYTHON via
+    # the standard package set (see main.fmf), no ensurepip is needed.
+    with tempfile.TemporaryDirectory() as venv_dir:
+        util.subprocess_run([sys.executable, "-m", "venv", venv_dir], check=True)
+        venv_python = Path(venv_dir) / "bin" / "python"
+        util.subprocess_run(
+            [venv_python, "-m", "pip", "install", "jinja2", "pyyaml>=5.1"],
+            check=True,
+        )
+
+        # the content scripts run with cwd=content_dir, so all paths passed
+        # to them must be absolute, and 'ssg' they import comes from the
+        # content sources via PYTHONPATH
+        existing_pypath = os.environ.get("PYTHONPATH", "")
+        new_pypath = os.pathsep.join(filter(None, [str(content_dir), existing_pypath]))
+        env = os.environ | {"PYTHONPATH": new_pypath}
+
+        roles_workdir = Path.cwd() / "ansible-roles"
+        role_args = []
+        for p in COLLECTION_PRODUCTS:
+            product_roles = roles_workdir / p
+            util.subprocess_run(
+                [
+                    venv_python, "utils/ansible_playbook_to_role.py",
+                    "--build-playbooks-dir", build_dir / "ansible",
+                    "--dry-run", product_roles,
+                    "--product", p,
+                ],
+                cwd=content_dir, env=env, check=True, stderr=subprocess.PIPE,
+            )
+            role_args += ["--roles-dir", product_roles]
+
+        collection_dir = Path.cwd() / "collection"
         util.subprocess_run(
             [
-                sys.executable, "utils/ansible_playbook_to_role.py",
-                "--build-playbooks-dir", build_dir / "ansible",
-                "--dry-run", product_roles,
-                "--product", p,
+                venv_python, "utils/ansible_roles_to_collection.py",
+                *role_args,
+                "--community-general-version", COMMUNITY_GENERAL_VERSION,
+                "--output-dir", collection_dir,
+                "--target", "hub",
+                "--collection", COLLECTION_NAME,
             ],
             cwd=content_dir, env=env, check=True, stderr=subprocess.PIPE,
         )
-        role_args += ["--roles-dir", product_roles]
-
-    collection_dir = Path.cwd() / "collection"
-    util.subprocess_run(
-        [
-            sys.executable, "utils/ansible_roles_to_collection.py",
-            *role_args,
-            "--community-general-version", COMMUNITY_GENERAL_VERSION,
-            "--output-dir", collection_dir,
-            "--target", "hub",
-            "--collection", COLLECTION_NAME,
-        ],
-        cwd=content_dir, env=env, check=True, stderr=subprocess.PIPE,
-    )
 
     return collection_dir
 
