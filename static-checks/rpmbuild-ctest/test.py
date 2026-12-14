@@ -1,16 +1,16 @@
 import re
+import subprocess
 from pathlib import Path
 
 from lib import ansible, results, util
 
 ansible.install_deps()
-# Extra modules to enable more unit tests
-python_modules = ["lxml", "pytest", "trestle", "openpyxl", "cmakelint"]
-util.subprocess_run(["python3", "-m", "pip", "install", *python_modules])
 
 with util.get_source_content() as content_dir:
     # force a build, because CTest uses absolute paths somewhere in the built
     # content, which breaks when the content was pre-build elsewhere
+    requirements_file = content_dir / "test-requirements.txt"
+    util.subprocess_run(["python3", "-m", "pip", "install", "--requirement", requirements_file], check=True, stderr=subprocess.PIPE)
     util.build_content(
         content_dir,
         {"SSG_ANSIBLE_PLAYBOOKS_PER_RULE_ENABLED:BOOL": "ON"},
