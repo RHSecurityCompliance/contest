@@ -10,7 +10,10 @@ require+:
   - python3-devel
   - python3-pip
   - python3-setuptools
+  - python3-cffi
   - gcc-c++
+  - libxml2-devel
+  - libxslt-devel
 recommend+:
   - dnf-utils
   - yum-utils
