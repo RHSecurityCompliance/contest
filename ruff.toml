@@ -27,33 +27,33 @@ select = [
 ]
 ignore = [
     "builtin-open",
-    "if-else-block-instead-of-if-exp",
+    "if-else-assignment-to-same-variable",
     "collapsible-if",
     "multiple-with-statements",
     "if-else-block-instead-of-dict-get",
     "too-many-public-methods",
     "too-many-return-statements",
     "too-many-branches",
-    "too-many-arguments",
+    "too-many-parameters",
     "too-many-locals",
     "too-many-statements",
     "too-many-boolean-expressions",
-    "too-many-positional-arguments",
+    "too-many-positional-parameters",
     "too-many-nested-blocks",
     "too-many-statements-in-try-clause",
     "magic-value-comparison",
     "collapsible-else-if",
     "global-statement",
     "subprocess-run-without-check",
-    "redefined-loop-name",
+    "redefined-for-or-with-target",
     "explicit-f-string-type-conversion",
     "mutable-class-default",
     "non-empty-init-module",
     "unsorted-dunder-all",
     "needless-bool",
     "suppressible-exception",
-    "open-file-with-context-handler",
-    "read-whole-file",
+    "open-file-without-context-manager",
+    "manual-path-read",
     "reimplemented-operator",
 
     # rules from preview
@@ -68,7 +68,7 @@ ignore = [
     "noqa-comments",
 
     # buggy in ruff, inconsistent across ruff versions
-    "unused-noqa",
+    "unused-suppression-comment",
 ]
 
 [format]
